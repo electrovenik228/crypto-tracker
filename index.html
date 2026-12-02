@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto Tracker</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #14161a; --muted: #6b7280;
+    --border: #e5e7eb; --up: #16a34a; --down: #dc2626; --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1014; --card: #171a21; --text: #e8eaed; --muted: #8b93a1;
+      --border: #262b35; --up: #22c55e; --down: #f87171; --accent: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; justify-content: space-between; margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  select, button {
+    font: inherit; font-size: 14px; color: var(--text); background: var(--card);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .head { display: flex; align-items: center; gap: 10px; }
+  .head img { width: 32px; height: 32px; border-radius: 50%; }
+  .sym { font-weight: 700; }
+  .name { color: var(--muted); font-size: 13px; }
+  .price { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; transition: color .4s; }
+  .price.flash-up { color: var(--up); } .price.flash-down { color: var(--down); }
+  .changes { display: flex; gap: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .up { color: var(--up); } .down { color: var(--down); }
+  .changes span b { color: var(--muted); font-weight: 500; margin-right: 4px; }
+  svg.spark { width: 100%; height: 48px; display: block; }
+  dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+  dt { color: var(--muted); } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .error { margin-top: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--down); color: var(--down); display: none; }
+  .skeleton { height: 230px; background: linear-gradient(90deg, var(--card), var(--border), var(--card)); background-size: 200% 100%; animation: sh 1.2s infinite; }
+  @keyframes sh { to { background-position: -200% 0; } }
+  footer { margin-top: 24px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Crypto Tracker</h1>
+      <div class="meta" id="status">Загрузка…</div>
+    </div>
+    <div class="controls">
+      <select id="currency" aria-label="Валюта">
+        <option value="usd">USD</option>
+        <option value="eur">EUR</option>
+        <option value="rub">RUB</option>
+      </select>
+      <button id="refresh">Обновить</button>
+    </div>
+  </header>
+
+  <section class="grid" id="grid">
+    <div class="card skeleton"></div><div class="card skeleton"></div>
+    <div class="card skeleton"></div><div class="card skeleton"></div>
+  </section>
+  <div class="error" id="error"></div>
+
+  <footer><a href="wallet/wallet.html" style="color:var(--accent)">Мой BNB кошелёк →</a><br>Данные: CoinGecko API (основной), Binance API (резервный, только USD). Автообновление каждые 60 секунд.</footer>
+</main>
+
+<script>
+const COINS = [
+  { id: "bitcoin",     symbol: "BTC",  name: "Bitcoin",   binance: "BTCUSDT" },
+  { id: "solana",      symbol: "SOL",  name: "Solana",    binance: "SOLUSDT" },
+  { id: "binancecoin", symbol: "BNB",  name: "BNB",       binance: "BNBUSDT" },
+  { id: "avalanche-2", symbol: "AVAX", name: "Avalanche", binance: "AVAXUSDT" },
+];
+const REFRESH_MS = 60_000;
+
+const $ = (id) => document.getElementById(id);
+const lastPrices = {};
+
+function fmtMoney(v, cur, compact = false) {
+  if (v == null || isNaN(v)) return "—";
+  const digits = v < 1 ? 4 : v < 100 ? 2 : 0;
+  return new Intl.NumberFormat("ru-RU", {
+    style: "currency", currency: cur.toUpperCase(),
+    notation: compact ? "compact" : "standard",
+    maximumFractionDigits: compact ? 2 : digits,
+    minimumFractionDigits: compact ? 0 : Math.min(digits, 2),
+  }).format(v);
+}
+function fmtPct(v) {
+  if (v == null || isNaN(v)) return '<span>—</span>';
+  const cls = v >= 0 ? "up" : "down";
+  return `<span class="${cls}">${v >= 0 ? "▲" : "▼"} ${Math.abs(v).toFixed(2)}%</span>`;
+}
+function sparkline(points) {
+  if (!points || points.length < 2) return "";
+  const w = 200, h = 48, min = Math.min(...points), max = Math.max(...points);
+  const range = max - min || 1;
+  const d = points.map((p, i) =>
+    `${(i / (points.length - 1) * w).toFixed(1)},${(h - 2 - (p - min) / range * (h - 4)).toFixed(1)}`
+  ).join(" ");
+  const color = points.at(-1) >= points[0] ? "var(--up)" : "var(--down)";
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+    <polyline points="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+async function fetchCoinGecko(cur) {
+  const url = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=" + cur +
+    "&ids=" + COINS.map(c => c.id).join(",") +
+    "&sparkline=true&price_change_percentage=1h,24h,7d";
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
+  const data = await res.json();
+  return COINS.map(c => {
+    const d = data.find(x => x.id === c.id) || {};
+    return {
+      ...c, image: d.image, price: d.current_price,
+      ch1h: d.price_change_percentage_1h_in_currency,
+      ch24h: d.price_change_percentage_24h_in_currency ?? d.price_change_percentage_24h,
+      ch7d: d.price_change_percentage_7d_in_currency,
+      mcap: d.market_cap, volume: d.total_volume,
+      high: d.high_24h, low: d.low_24h,
+      spark: d.sparkline_in_7d?.price,
+    };
+  });
+}
+
+async function fetchBinance() {
+  const symbols = encodeURIComponent(JSON.stringify(COINS.map(c => c.binance)));
+  const res = await fetch("https://api.binance.com/api/v3/ticker/24hr?symbols=" + symbols);
+  if (!res.ok) throw new Error("Binance HTTP " + res.status);
+  const data = await res.json();
+  return COINS.map(c => {
+    const d = data.find(x => x.symbol === c.binance) || {};
+    return {
+      ...c, price: +d.lastPrice, ch24h: +d.priceChangePercent,
+      volume: +d.quoteVolume, high: +d.highPrice, low: +d.lowPrice,
+    };
+  });
+}
+
+function render(rows, cur) {
+  $("grid").innerHTML = rows.map(r => {
+    const prev = lastPrices[r.symbol + cur];
+    const flash = prev == null || prev === r.price ? "" : r.price > prev ? "flash-up" : "flash-down";
+    lastPrices[r.symbol + cur] = r.price;
+    return `
+    <article class="card">
+      <div class="head">
+        ${r.image ? `<img src="${r.image}" alt="">` : ""}
+        <div><div class="sym">${r.symbol}</div><div class="name">${r.name}</div></div>
+      </div>
+      <div class="price ${flash}">${fmtMoney(r.price, cur)}</div>
+      <div class="changes">
+        ${r.ch1h != null ? `<span><b>1ч</b>${fmtPct(r.ch1h)}</span>` : ""}
+        <span><b>24ч</b>${fmtPct(r.ch24h)}</span>
+        ${r.ch7d != null ? `<span><b>7д</b>${fmtPct(r.ch7d)}</span>` : ""}
+      </div>
+      ${sparkline(r.spark)}
+      <dl>
+        ${r.mcap ? `<dt>Капитализация</dt><dd>${fmtMoney(r.mcap, cur, true)}</dd>` : ""}
+        <dt>Объём 24ч</dt><dd>${fmtMoney(r.volume, cur, true)}</dd>
+        <dt>Макс / мин 24ч</dt><dd>${fmtMoney(r.high, cur)} / ${fmtMoney(r.low, cur)}</dd>
+      </dl>
+    </article>`;
+  }).join("");
+  setTimeout(() => document.querySelectorAll(".flash-up,.flash-down")
+    .forEach(el => el.classList.remove("flash-up", "flash-down")), 1500);
+}
+
+let loading = false;
+async function load() {
+  if (loading) return;
+  loading = true;
+  let cur = $("currency").value;
+  $("error").style.display = "none";
+  let rows, source;
+  try {
+    rows = await fetchCoinGecko(cur); source = "CoinGecko";
+  } catch (e) {
+    try {
+      rows = await fetchBinance(); source = "Binance (резерв)"; cur = "usd";
+    } catch (e2) {
+      $("error").textContent = "Не удалось получить данные: " + e.message + "; " + e2.message;
+      $("error").style.display = "block";
+      $("status").textContent = "Ошибка загрузки";
+      loading = false;
+      return;
+    }
+  }
+  render(rows, cur);
+  $("status").textContent = `Обновлено ${new Date().toLocaleTimeString("ru-RU")} · источник: ${source}`;
+  loading = false;
+}
+
+$("refresh").addEventListener("click", load);
+$("currency").addEventListener("change", load);
+load();
+setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>

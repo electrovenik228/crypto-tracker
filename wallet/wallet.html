@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мой BNB кошелёк</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #13161b; --muted: #687384;
+    --border: #e2e6ec; --accent: #d99a00; --accent-fg: #1a1400;
+    --up: #138a43; --down: #cf2e2e; --chip: #f0f2f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1015; --card: #171b22; --text: #e8eaee; --muted: #8e98a8;
+      --border: #272d38; --accent: #f3ba2f; --accent-fg: #1a1400;
+      --up: #3ecf7a; --down: #ff6b6b; --chip: #1f242d; color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; display: flex; flex-direction: column; gap: 16px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+  h2 { margin: 0 0 12px; font-size: 16px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input {
+    flex: 1 1 260px; min-width: 0; font: 14px ui-monospace, Menlo, monospace; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  }
+  input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button {
+    font: 600 14px system-ui, sans-serif; border-radius: 10px; padding: 10px 16px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+  }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .total { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .assets { display: grid; gap: 8px; margin-top: 12px; }
+  .asset { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 12px; background: var(--chip); border-radius: 10px; }
+  .asset .sym { font-weight: 700; }
+  .asset .amt { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, monospace; }
+  .asset .usd { text-align: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .asset .net { color: var(--muted); font-size: 12px; }
+  .receive { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
+  @media (max-width: 520px) { .receive { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
+  #qr { background: #fff; padding: 10px; border-radius: 10px; width: 180px; height: 180px; }
+  #qr img, #qr canvas { width: 160px !important; height: 160px !important; }
+  .addr { font: 13px ui-monospace, Menlo, monospace; overflow-wrap: anywhere; margin: 6px 0 10px; }
+  .warn { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .msg { font-size: 13px; margin-top: 10px; overflow-wrap: anywhere; }
+  .msg.err { color: var(--down); } .msg.ok { color: var(--up); }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+  .confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a href="../index.html" class="sub">← Crypto Tracker</a>
+    <h1>Мой BNB кошелёк</h1>
+    <div class="sub">BNB Smart Chain (BEP20). Страница не хранит и не запрашивает приватный ключ.</div>
+  </header>
+
+  <section class="card">
+    <h2>Адрес кошелька</h2>
+    <div class="row">
+      <input id="address" placeholder="0x…" spellcheck="false" autocomplete="off">
+      <button id="show" class="primary">Показать</button>
+      <button id="connect">Подключить MetaMask</button>
+    </div>
+    <div class="msg err" id="addr-err" hidden></div>
+  </section>
+
+  <section class="card" id="balance-card" hidden>
+    <div class="sub" id="updated">Загрузка…</div>
+    <div class="total" id="total">—</div>
+    <div class="assets" id="assets"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="refresh">Обновить</button>
+      <a id="bscscan" target="_blank" rel="noopener" style="align-self:center">История на BscScan ↗</a>
+    </div>
+  </section>
+
+  <section class="card" id="receive-card" hidden>
+    <h2>Получить</h2>
+    <div class="receive">
+      <div id="qr"></div>
+      <div>
+        <div class="sub">Ваш адрес для пополнения:</div>
+        <div class="addr" id="addr-text"></div>
+        <button id="copy">Скопировать адрес</button>
+        <div class="warn">Отправителю нужно выбрать сеть <b>BSC (BEP20)</b>. Монеты, отправленные в другой сети, могут потеряться.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="send-card" hidden>
+    <h2>Отправить BNB</h2>
+    <div class="sub" id="send-hint">Подключите MetaMask или Trust Wallet в браузере: транзакцию подтвердит само расширение.</div>
+    <div class="row" style="margin-top:10px">
+      <input id="to" placeholder="Адрес получателя 0x…" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="amount" placeholder="Сумма в BNB, например 0.01" inputmode="decimal" autocomplete="off">
+      <button id="send" class="primary" disabled>Отправить</button>
+    </div>
+    <div class="confirm" id="confirm" hidden>
+      <div id="confirm-text"></div>
+      <div class="row" style="margin-top:10px">
+        <button id="confirm-yes" class="primary">Да, отправить</button>
+        <button id="confirm-no">Отмена</button>
+      </div>
+    </div>
+    <div class="msg" id="send-msg"></div>
+  </section>
+
+  <footer class="sub">Баланс: публичные узлы BNB Smart Chain. Курсы: CoinGecko. Автообновление раз в 30 секунд.</footer>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const RPCS = [
+  "https://bsc-dataseed.binance.org/",
+  "https://bsc-dataseed1.defibit.io/",
+  "https://bsc-rpc.publicnode.com",
+];
+const TOKENS = [
+  { symbol: "BNB",  name: "BNB",      gecko: "binancecoin", decimals: 18 },
+  { symbol: "USDT", name: "Tether",   gecko: "tether",      decimals: 18, contract: "0x55d398326f99059fF775485246999027B3197955" },
+  { symbol: "USDC", name: "USD Coin", gecko: "usd-coin",    decimals: 18, contract: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d" },
+];
+const BSC_CHAIN_ID = "0x38";
+const $ = (id) => document.getElementById(id);
+const isAddress = (a) => /^0x[0-9a-fA-F]{40}$/.test(a);
+
+let current = null, timer = null, connectedAccount = null, qr = null;
+
+function store(key, val) { try { val == null ? localStorage.removeItem(key) : localStorage.setItem(key, val); } catch {} }
+function load(key) { try { return localStorage.getItem(key); } catch { return null; } }
+
+async function rpc(method, params) {
+  let lastErr;
+  for (const url of RPCS) {
+    try {
+      const res = await fetch(url, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      const j = await res.json();
+      if (j.error) throw new Error(j.error.message);
+      return j.result;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+// Целое число в минимальных единицах -> строка с десятичной точкой.
+function formatUnits(value, decimals, maxFrac = 6) {
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  let frac = (value % base).toString().padStart(decimals, "0").slice(0, maxFrac).replace(/0+$/, "");
+  return whole.toLocaleString("ru-RU") + (frac ? "," + frac : "");
+}
+// Строка "0.015" -> BigInt в wei, без потери точности.
+function parseUnits(str, decimals) {
+  const s = str.trim().replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error("Введите сумму числом, например 0.01");
+  const [w, f = ""] = s.split(".");
+  if (f.length > decimals) throw new Error("Слишком много знаков после запятой");
+  return BigInt(w) * 10n ** BigInt(decimals) + BigInt(f.padEnd(decimals, "0") || "0");
+}
+const usd = (v) => new Intl.NumberFormat("ru-RU", { style: "currency", currency: "USD" }).format(v);
+
+async function getPrices() {
+  try {
+    const ids = TOKENS.map(t => t.gecko).join(",");
+    const r = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd`);
+    if (!r.ok) throw 0;
+    return await r.json();
+  } catch { return null; }
+}
+
+async function getBalances(addr) {
+  const padded = addr.slice(2).toLowerCase().padStart(64, "0");
+  return Promise.all(TOKENS.map(async t => {
+    const hex = t.contract
+      ? await rpc("eth_call", [{ to: t.contract, data: "0x70a08231" + padded }, "latest"])
+      : await rpc("eth_getBalance", [addr, "latest"]);
+    return BigInt(hex === "0x" ? 0 : hex);
+  }));
+}
+
+async function refresh() {
+  if (!current) return;
+  $("updated").textContent = "Обновление…";
+  try {
+    const [balances, prices] = await Promise.all([getBalances(current), getPrices()]);
+    let total = 0;
+    $("assets").replaceChildren(...TOKENS.map((t, i) => {
+      const amount = Number(balances[i]) / 10 ** t.decimals;
+      const price = prices?.[t.gecko]?.usd;
+      if (price != null) total += amount * price;
+      const el = document.createElement("div");
+      el.className = "asset";
+      el.innerHTML = `<div><span class="sym"></span> <span class="net"></span></div><div class="amt"></div>
+                      <div class="net"></div><div class="usd"></div>`;
+      el.querySelector(".sym").textContent = t.symbol;
+      el.querySelectorAll(".net")[0].textContent = t.name;
+      el.querySelectorAll(".net")[1].textContent = price != null ? `1 ${t.symbol} = ${usd(price)}` : "курс недоступен";
+      el.querySelector(".amt").textContent = formatUnits(balances[i], t.decimals);
+      el.querySelector(".usd").textContent = price != null ? usd(amount * price) : "—";
+      return el;
+    }));
+    $("total").textContent = prices ? usd(total) : "—";
+    $("updated").textContent = "Обновлено в " + new Date().toLocaleTimeString("ru-RU") + (prices ? "" : " · курсы недоступны");
+  } catch (e) {
+    $("updated").textContent = "Не удалось получить баланс: " + (e.message || e) + ". Попробуйте ещё раз через минуту.";
+  }
+}
+
+function showAddress(addr) {
+  $("addr-err").hidden = true;
+  if (!isAddress(addr)) {
+    $("addr-err").textContent = "Адрес должен начинаться с 0x и содержать 40 символов 0–9, a–f.";
+    $("addr-err").hidden = false;
+    return;
+  }
+  current = addr;
+  $("address").value = addr;
+  store("wallet-address", addr);
+  ["balance-card", "receive-card", "send-card"].forEach(id => $(id).hidden = false);
+  $("addr-text").textContent = addr;
+  $("bscscan").href = "https://bscscan.com/address/" + addr;
+  $("qr").replaceChildren();
+  if (window.QRCode) qr = new QRCode($("qr"), { text: addr, width: 160, height: 160, correctLevel: QRCode.CorrectLevel.M });
+  else $("qr").textContent = "QR-код не загрузился (нет интернета?)";
+  updateSendState();
+  refresh();
+  clearInterval(timer);
+  timer = setInterval(refresh, 30000);
+}
+
+// ---------- Отправка через MetaMask / Trust Wallet ----------
+function updateSendState() {
+  const ok = connectedAccount && current && connectedAccount.toLowerCase() === current.toLowerCase();
+  $("send").disabled = !ok;
+  $("send-hint").textContent = !window.ethereum
+    ? "Чтобы отправлять, установите MetaMask или Trust Wallet в браузер и обновите страницу."
+    : ok ? "Подключено: " + connectedAccount + ". Подтверждать перевод вы будете в окне расширения."
+         : "Нажмите «Подключить MetaMask» и выберите этот же адрес, чтобы отправлять с него.";
+}
+
+async function ensureBsc() {
+  try {
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BSC_CHAIN_ID }] });
+  } catch (e) {
+    if (e.code !== 4902) throw e;
+    await ethereum.request({ method: "wallet_addEthereumChain", params: [{
+      chainId: BSC_CHAIN_ID, chainName: "BNB Smart Chain",
+      nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+      rpcUrls: [RPCS[0]], blockExplorerUrls: ["https://bscscan.com"],
+    }] });
+  }
+}
+
+async function connect() {
+  if (!window.ethereum) {
+    $("addr-err").textContent = "Расширение кошелька не найдено. Установите MetaMask или Trust Wallet и обновите страницу.";
+    $("addr-err").hidden = false;
+    return;
+  }
+  try {
+    const [acc] = await ethereum.request({ method: "eth_requestAccounts" });
+    connectedAccount = acc;
+    await ensureBsc();
+    showAddress(acc);
+  } catch (e) {
+    $("addr-err").textContent = "Подключение отменено: " + (e.message || e);
+    $("addr-err").hidden = false;
+  }
+}
+
+let pending = null;
+function prepareSend() {
+  const msg = $("send-msg");
+  msg.className = "msg"; msg.textContent = "";
+  try {
+    const to = $("to").value.trim();
+    if (!isAddress(to)) throw new Error("Проверьте адрес получателя: 0x и 40 символов.");
+    if (to.toLowerCase() === current.toLowerCase()) throw new Error("Это ваш собственный адрес.");
+    const wei = parseUnits($("amount").value, 18);
+    if (wei <= 0n) throw new Error("Сумма должна быть больше нуля.");
+    pending = { to, wei };
+    $("confirm-text").textContent = `Отправить ${formatUnits(wei, 18, 18)} BNB на ${to} в сети BNB Smart Chain? Перевод нельзя отменить.`;
+    $("confirm").hidden = false;
+  } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
+}
+
+async function doSend() {
+  $("confirm").hidden = true;
+  const msg = $("send-msg");
+  msg.className = "msg"; msg.textContent = "Подтвердите перевод в окне расширения…";
+  try {
+    await ensureBsc();
+    const hash = await ethereum.request({ method: "eth_sendTransaction", params: [{
+      from: connectedAccount, to: pending.to, value: "0x" + pending.wei.toString(16),
+    }] });
+    msg.className = "msg ok";
+    msg.innerHTML = 'Транзакция отправлена. <a target="_blank" rel="noopener">Посмотреть на BscScan ↗</a>';
+    msg.querySelector("a").href = "https://bscscan.com/tx/" + hash;
+    $("amount").value = "";
+    setTimeout(refresh, 6000);
+  } catch (e) {
+    msg.className = "msg err";
+    msg.textContent = e.code === 4001 ? "Вы отменили перевод в расширении." : "Перевод не прошёл: " + (e.message || e);
+  }
+  pending = null;
+}
+
+// ---------- События ----------
+$("show").onclick = () => showAddress($("address").value.trim());
+$("address").addEventListener("keydown", e => { if (e.key === "Enter") showAddress($("address").value.trim()); });
+$("connect").onclick = connect;
+$("refresh").onclick = refresh;
+$("send").onclick = prepareSend;
+$("confirm-yes").onclick = doSend;
+$("confirm-no").onclick = () => { $("confirm").hidden = true; pending = null; };
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(current); $("copy").textContent = "Скопировано"; }
+  catch { getSelection().selectAllChildren($("addr-text")); $("copy").textContent = "Выделено, нажмите Ctrl+C"; }
+  setTimeout(() => $("copy").textContent = "Скопировать адрес", 2000);
+};
+if (window.ethereum) {
+  ethereum.on?.("accountsChanged", (accs) => { connectedAccount = accs[0] || null; updateSendState(); });
+  ethereum.request({ method: "eth_accounts" }).then(a => { connectedAccount = a[0] || null; updateSendState(); }).catch(() => {});
+}
+
+const saved = load("wallet-address");
+if (saved) showAddress(saved);
+else updateSendState();
+</script>
+</body>
+</html>
