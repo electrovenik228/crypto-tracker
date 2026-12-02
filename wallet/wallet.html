@@ -136,7 +136,36 @@ const BSC_CHAIN_ID = "0x38";
 const $ = (id) => document.getElementById(id);
 const isAddress = (a) => /^0x[0-9a-fA-F]{40}$/.test(a);
 
-let current = null, timer = null, connectedAccount = null, qr = null;
+let current = null, timer = null, connectedAccount = null, qr = null, provider = null;
+
+// ---------- Поиск кошелька в браузере ----------
+// Современные расширения сообщают о себе событием EIP-6963; старый способ — window.ethereum.
+const announced = [];
+window.addEventListener("eip6963:announceProvider", (e) => {
+  announced.push(e.detail);
+  updateSendState();
+});
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+function getProvider() {
+  const preferred = announced.find(p => /metamask|trustwallet/i.test(p.info?.rdns || "")) || announced[0];
+  return preferred?.provider || window.ethereum || window.trustwallet || null;
+}
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+function noWalletMessage(el) {
+  el.className = "msg err";
+  if (isMobile) {
+    const page = location.href.replace(/^https?:\/\//, "");
+    el.innerHTML = 'В мобильном браузере расширения не работают. Откройте эту страницу внутри приложения кошелька: ' +
+      '<a target="_blank" rel="noopener" id="open-mm">в MetaMask</a> или ' +
+      '<a target="_blank" rel="noopener" id="open-tw">в Trust Wallet</a>.';
+    el.querySelector("#open-mm").href = "https://metamask.app.link/dapp/" + page;
+    el.querySelector("#open-tw").href = "https://link.trustwallet.com/open_url?coin_id=20000714&url=" + encodeURIComponent(location.href);
+  } else {
+    el.textContent = "Расширение кошелька не найдено. Установите MetaMask (metamask.io) или Trust Wallet (trustwallet.com) " +
+      "в Chrome, Firefox, Brave или Edge, включите его и обновите страницу (F5).";
+  }
+  el.hidden = false;
+}
 
 function store(key, val) { try { val == null ? localStorage.removeItem(key) : localStorage.setItem(key, val); } catch {} }
 function load(key) { try { return localStorage.getItem(key); } catch { return null; } }
@@ -247,18 +276,19 @@ function showAddress(addr) {
 function updateSendState() {
   const ok = connectedAccount && current && connectedAccount.toLowerCase() === current.toLowerCase();
   $("send").disabled = !ok;
-  $("send-hint").textContent = !window.ethereum
-    ? "Чтобы отправлять, установите MetaMask или Trust Wallet в браузер и обновите страницу."
+  $("send-hint").textContent = !getProvider()
+    ? (isMobile ? "Чтобы отправлять с телефона, откройте страницу в приложении MetaMask или Trust Wallet (кнопка «Подключить» подскажет как)."
+                : "Чтобы отправлять, установите MetaMask или Trust Wallet в браузер и обновите страницу.")
     : ok ? "Подключено: " + connectedAccount + ". Подтверждать перевод вы будете в окне расширения."
          : "Нажмите «Подключить MetaMask» и выберите этот же адрес, чтобы отправлять с него.";
 }
 
 async function ensureBsc() {
   try {
-    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BSC_CHAIN_ID }] });
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BSC_CHAIN_ID }] });
   } catch (e) {
     if (e.code !== 4902) throw e;
-    await ethereum.request({ method: "wallet_addEthereumChain", params: [{
+    await provider.request({ method: "wallet_addEthereumChain", params: [{
       chainId: BSC_CHAIN_ID, chainName: "BNB Smart Chain",
       nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
       rpcUrls: [RPCS[0]], blockExplorerUrls: ["https://bscscan.com"],
@@ -267,13 +297,11 @@ async function ensureBsc() {
 }
 
 async function connect() {
-  if (!window.ethereum) {
-    $("addr-err").textContent = "Расширение кошелька не найдено. Установите MetaMask или Trust Wallet и обновите страницу.";
-    $("addr-err").hidden = false;
-    return;
-  }
+  provider = getProvider();
+  if (!provider) { noWalletMessage($("addr-err")); return; }
+  $("addr-err").className = "msg err";
   try {
-    const [acc] = await ethereum.request({ method: "eth_requestAccounts" });
+    const [acc] = await provider.request({ method: "eth_requestAccounts" });
     connectedAccount = acc;
     await ensureBsc();
     showAddress(acc);
@@ -305,7 +333,7 @@ async function doSend() {
   msg.className = "msg"; msg.textContent = "Подтвердите перевод в окне расширения…";
   try {
     await ensureBsc();
-    const hash = await ethereum.request({ method: "eth_sendTransaction", params: [{
+    const hash = await provider.request({ method: "eth_sendTransaction", params: [{
       from: connectedAccount, to: pending.to, value: "0x" + pending.wei.toString(16),
     }] });
     msg.className = "msg ok";
@@ -333,10 +361,13 @@ $("copy").onclick = async () => {
   catch { getSelection().selectAllChildren($("addr-text")); $("copy").textContent = "Выделено, нажмите Ctrl+C"; }
   setTimeout(() => $("copy").textContent = "Скопировать адрес", 2000);
 };
-if (window.ethereum) {
-  ethereum.on?.("accountsChanged", (accs) => { connectedAccount = accs[0] || null; updateSendState(); });
-  ethereum.request({ method: "eth_accounts" }).then(a => { connectedAccount = a[0] || null; updateSendState(); }).catch(() => {});
-}
+// Расширения иногда загружаются чуть позже страницы — даём им секунду.
+setTimeout(() => {
+  provider = getProvider();
+  if (!provider) return updateSendState();
+  provider.on?.("accountsChanged", (accs) => { connectedAccount = accs[0] || null; updateSendState(); });
+  provider.request({ method: "eth_accounts" }).then(a => { connectedAccount = a[0] || null; updateSendState(); }).catch(() => {});
+}, 800);
 
 const saved = load("wallet-address");
 if (saved) showAddress(saved);
